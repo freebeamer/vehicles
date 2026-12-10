@@ -64,7 +64,7 @@ func (s *Server) startLiveSession(w http.ResponseWriter, r *http.Request, c call
 	if r.ContentLength != 0 && !decode(w, r, &req, 16<<10) {
 		return
 	}
-	ls, v, err := s.store.StartLiveSession(r.Context(), c.garageID, vid, NewLiveSession{MapIteration: req.MapIteration, Notes: req.Notes, TechnicianID: c.accountID})
+	ls, v, err := s.store.StartLiveSession(r.Context(), c.garageID, vid, NewLiveSession{MapIteration: req.MapIteration, Notes: req.Notes, TechnicianID: c.accountID, TechnicianName: c.name})
 	if liveError(w, r, err) {
 		return
 	}

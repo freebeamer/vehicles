@@ -95,7 +95,7 @@ func (s *Server) uploadIteration(w http.ResponseWriter, r *http.Request, c calle
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart body")
 		return
 	}
-	in := NewIteration{TechnicianID: c.accountID}
+	in := NewIteration{TechnicianID: c.accountID, TechnicianName: c.name}
 	defer func() {
 		if in.BIN != nil {
 			in.BIN.Discard()

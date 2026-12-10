@@ -65,6 +65,7 @@ type NewIteration struct {
 	Definition     *Staged
 	DefinitionName string
 	TechnicianID   uuid.UUID
+	TechnicianName string
 }
 
 // Inspection is what core reports about a BIN.
@@ -234,11 +235,11 @@ func (s *Store) AddIteration(ctx context.Context, garageID, vehicleID uuid.UUID,
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO map_iterations (id, vehicle_id, number, parent_id, kind, bin_sha256, bin_name,
 				definition_sha256, definition_name, definition_format, checksum_provider, checksum_valid, checksum_summary,
-				identified_family, identified_software, identified_confidence, notes, technician_id, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12,$13,$14,$15,$16,$17,$18,$19)`,
+				identified_family, identified_software, identified_confidence, notes, technician_id, technician_name, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 			id, vehicleID, number, parent, kind, in.BIN.SHA256, cleanName(in.BINName, "image.bin"),
 			defSHA, defName, defFmt, inspection.ChecksumProvider, inspection.ChecksumValid, inspection.ChecksumSummary,
-			inspection.Family, inspection.Software, inspection.Confidence, strings.TrimSpace(in.Notes), in.TechnicianID, now())
+			inspection.Family, inspection.Software, inspection.Confidence, strings.TrimSpace(in.Notes), in.TechnicianID, in.TechnicianName, now())
 		return err
 	})
 	if err != nil {

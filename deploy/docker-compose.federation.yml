@@ -1,0 +1,31 @@
+# Turns on vehicle history transfers with other garages' servers:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.federation.yml up -d
+#
+# Create the server key once, next to this file (it's gitignored):
+#
+#   docker compose run --rm --no-deps --user "$(id -u)" -v "$PWD:/out" freebeamer-vehicles \
+#     federation-key create --out /out/federation-key.pem
+#
+# The container runs as uid 10001; make the key readable by it only:
+#
+#   sudo chown 10001 federation-key.pem && sudo chmod 400 federation-key.pem
+#
+# and give the printed public key to the garage service
+# (FREEBEAMER_FEDERATION_PUBLIC_KEY in garage/deploy/.env).
+
+services:
+  freebeamer-vehicles:
+    environment:
+      FREEBEAMER_FEDERATION_KEY_FILE: /run/secrets/federation-key.pem
+      FREEBEAMER_FEDERATION_GARAGE_ID: ${FREEBEAMER_FEDERATION_GARAGE_ID}
+      FREEBEAMER_PUBLIC_GARAGE_URL: ${FREEBEAMER_PUBLIC_GARAGE_URL}
+      FREEBEAMER_PUBLIC_VEHICLES_URL: ${FREEBEAMER_PUBLIC_VEHICLES_URL}
+      FREEBEAMER_GARAGE_INTERNAL_URL: http://freebeamer-garage:8081
+      FREEBEAMER_INTERNAL_TOKEN: ${FREEBEAMER_INTERNAL_TOKEN}
+    secrets:
+      - federation-key.pem
+
+secrets:
+  federation-key.pem:
+    file: ./federation-key.pem
