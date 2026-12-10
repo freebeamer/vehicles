@@ -13,6 +13,11 @@ services:
       FREEBEAMER_VEHICLES_DATABASE_URL: postgres://vehicles:${FREEBEAMER_VEHICLES_DB_PASSWORD}@freebeamer-postgres:5432/vehicles?sslmode=disable
       FREEBEAMER_ACCOUNTS_JWKS_URL: http://freebeamer-accounts:8080/.well-known/jwks.json
       FREEBEAMER_VEHICLES_BLOB_DIR: /data/blobs
+      # Live readings are recorded from this relay (empty: not recorded).
+      # It needs GET /v1/sessions/{id}/samples to recover readings sent
+      # while this service was down.
+      FREEBEAMER_RELAY_URL: ${FREEBEAMER_RELAY_URL:-}
+      FREEBEAMER_RELAY_ADMIN_TOKEN: ${FREEBEAMER_RELAY_ADMIN_TOKEN:-}
     volumes:
       # Every uploaded BIN and definition. Back it up with the database:
       # an iteration whose file is lost can't be downloaded.

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/freebeamer/accounts/pkg/token"
 	"github.com/freebeamer/vehicles/vehicles"
@@ -28,6 +29,7 @@ const usage = `freebeamer-vehicles: FreeBeamer vehicles, ECU models and profiles
 
 Usage:
   freebeamer-vehicles serve [--addr HOST:PORT] [--database-url URL] [--blob-dir DIR] [--accounts-jwks-url URL]
+                      [--relay-url URL] [--relay-retention DURATION] [--idle-timeout DURATION]
   freebeamer-vehicles migrate [--database-url URL]
   freebeamer-vehicles ecu-model list [--database-url URL]
   freebeamer-vehicles ecu-model add --vendor VENDOR --family FAMILY [--checksum-provider ID] [--telemetry-catalog ID] [--database-url URL]
@@ -37,6 +39,9 @@ operator action.
 
 --database-url defaults to $FREEBEAMER_VEHICLES_DATABASE_URL.
 --blob-dir (where BINs and definitions are kept) defaults to $FREEBEAMER_VEHICLES_BLOB_DIR, then /data/blobs.
+--relay-url defaults to $FREEBEAMER_RELAY_URL. With it, live readings are recorded from that
+relay using the admin token in $FREEBEAMER_RELAY_ADMIN_TOKEN (environment only, so it never
+shows in the process list). Without it, live sessions can be started but nothing is recorded.
 --accounts-jwks-url defaults to $FREEBEAMER_ACCOUNTS_JWKS_URL, then http://freebeamer-accounts:8080/.well-known/jwks.json.
 `
 
@@ -98,6 +103,9 @@ func serve(args []string, stdout, stderr io.Writer) error {
 		blobDefault = "/data/blobs"
 	}
 	blobDir := set.String("blob-dir", blobDefault, "directory for map files")
+	relayURL := set.String("relay-url", os.Getenv("FREEBEAMER_RELAY_URL"), "relay to record live readings from")
+	relayRetention := set.Duration("relay-retention", 30*time.Minute, "the relay's --prune-after: how far back missed readings can be recovered")
+	idleTimeout := set.Duration("idle-timeout", 30*time.Minute, "end live sessions with no reading for this long")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -112,7 +120,18 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	server, err := vehicles.NewServer(vehicles.Config{Store: store, Blobs: blobs, Verifier: token.NewRemoteVerifier(*jwksURL)})
+	var ingester *vehicles.Ingester
+	if *relayURL != "" {
+		adminToken := os.Getenv("FREEBEAMER_RELAY_ADMIN_TOKEN")
+		if adminToken == "" {
+			return errors.New("--relay-url needs $FREEBEAMER_RELAY_ADMIN_TOKEN")
+		}
+		ingester = &vehicles.Ingester{Store: store, RelayURL: *relayURL, AdminToken: adminToken, IdleTimeout: *idleTimeout, Retention: *relayRetention}
+		go ingester.Run(ctx)
+	} else {
+		fmt.Fprintln(stdout, "freebeamer-vehicles: no --relay-url: live readings will not be recorded")
+	}
+	server, err := vehicles.NewServer(vehicles.Config{Store: store, Blobs: blobs, Verifier: token.NewRemoteVerifier(*jwksURL), Ingester: ingester})
 	if err != nil {
 		return err
 	}

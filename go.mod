@@ -6,6 +6,7 @@ require (
 	github.com/freebeamer/accounts v0.0.0-20261210112442-0f8690634845
 	github.com/freebeamer/core v0.1.0-alpha.7
 	github.com/google/uuid v1.6.0
+	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.12.0
 )
 
