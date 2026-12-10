@@ -213,3 +213,10 @@ func TestFetchIdentity(t *testing.T) {
 		t.Fatalf("other server_url: %v", err)
 	}
 }
+
+func TestKeyIDVector(t *testing.T) {
+	// Shared test vector with the garage service's KeyID.
+	if got := KeyID(make(ed25519.PublicKey, 32)); got != "66687aadf862bd77" {
+		t.Fatalf("KeyID: %s", got)
+	}
+}
