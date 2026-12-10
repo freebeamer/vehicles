@@ -41,7 +41,6 @@ type Transfer struct {
 	SeededAt          *time.Time `json:"seeded_at,omitempty"`
 
 	manifestSHA string
-	manifestSig []byte
 	garageID    uuid.UUID
 }
 
@@ -68,7 +67,7 @@ var (
 
 const transferColumns = `t.id, t.direction, t.peer_server_url, p.garage_name, t.vin, t.message, t.requested_by, t.requester_name,
 	t.status, t.vehicle_id, COALESCE(v.label, ''), t.scope_json, t.decided_by, t.bundle_expires_at, t.created_at, t.decided_at,
-	t.decision_delivered_at, t.seeded_at, COALESCE(t.manifest_sha256, ''), t.manifest_signature, t.garage_id`
+	t.decision_delivered_at, t.seeded_at, COALESCE(t.manifest_sha256, ''), t.garage_id`
 
 const transferFrom = ` FROM vehicle_transfers t
 	JOIN federation_peers p ON p.server_url = t.peer_server_url
@@ -80,7 +79,7 @@ func scanTransfer(row pgx.Row) (Transfer, error) {
 	var delivered *time.Time
 	err := row.Scan(&t.ID, &t.Direction, &t.PeerServerURL, &t.PeerGarageName, &t.VIN, &t.Message, &t.RequestedBy, &t.RequesterName,
 		&t.Status, &t.VehicleID, &t.VehicleLabel, &scope, &t.DecidedBy, &t.BundleExpiresAt, &t.CreatedAt, &t.DecidedAt,
-		&delivered, &t.SeededAt, &t.manifestSHA, &t.manifestSig, &t.garageID)
+		&delivered, &t.SeededAt, &t.manifestSHA, &t.garageID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, ErrNotFound
 	}

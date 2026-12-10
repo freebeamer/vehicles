@@ -39,7 +39,33 @@ type deployment struct {
 	identity  *httptest.Server // serves /.well-known/freebeamer
 	api       *httptest.Server // this vehicles service
 	published atomic.Value     // ed25519.PublicKey to publish
+	endorsed  atomic.Value     // []federation.Endorsement to publish
+	current   atomic.Pointer[Server]
+	config    Config
 	clock     *testClock
+}
+
+// rotate restarts the deployment's vehicles service with a new server
+// key, publishing an endorsement by the old key if endorse is set.
+func (d *deployment) rotate(t *testing.T, endorse bool) {
+	t.Helper()
+	_, next, _ := ed25519.GenerateKey(rand.Reader)
+	if endorse {
+		list, _ := d.endorsed.Load().([]federation.Endorsement)
+		d.endorsed.Store(append(list, federation.Endorse(d.key, next.Public().(ed25519.PublicKey))))
+	}
+	d.key = next
+	d.published.Store(next.Public().(ed25519.PublicKey))
+	cfg := d.config
+	fc := *cfg.Federation
+	fc.Key = next
+	cfg.Federation = &fc
+	server, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.server = server
+	d.current.Store(server)
 }
 
 type testClock struct {
@@ -77,8 +103,10 @@ func newFederation(t *testing.T) (a, b *deployment) {
 			if d.settings.off.Load() {
 				transfers = "disabled"
 			}
+			endorsements, _ := d.endorsed.Load().([]federation.Endorsement)
 			json.NewEncoder(w).Encode(map[string]any{
 				"freebeamer": 1, "server_url": "http://" + d.identity.Listener.Addr().String(), "garage_name": name,
+				"endorsements":   endorsements,
 				"federation_api": "http://" + d.api.Listener.Addr().String(), "transfers": transfers,
 				"keys": []map[string]string{{"id": federation.KeyID(pub), "ed25519_public_key": base64.StdEncoding.EncodeToString(pub)}},
 			})
@@ -98,15 +126,19 @@ func newFederation(t *testing.T) (a, b *deployment) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d.server, err = NewServer(Config{Store: s, Blobs: blobs, Verifier: localVerifier{token.NewVerifier(signer.Public())},
+		d.config = Config{Store: s, Blobs: blobs, Verifier: localVerifier{token.NewVerifier(signer.Public())},
 			Federation: &FederationConfig{
 				ServerURL: "http://" + d.identity.Listener.Addr().String(), APIURL: "http://" + d.api.Listener.Addr().String(),
 				GarageID: d.garage, Key: d.key, Allow: allow, Settings: d.settings, Now: clock.now,
-			}})
+			}}
+		d.server, err = NewServer(d.config)
 		if err != nil {
 			t.Fatal(err)
 		}
-		d.api.Config.Handler = d.server.Handler()
+		d.current.Store(d.server)
+		d.api.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			d.current.Load().Handler().ServeHTTP(w, r)
+		})
 		d.api.Start()
 		t.Cleanup(d.api.Close)
 		d.harness = &harness{t: t, store: s, srv: d.api, signer: signer, blobs: blobs}
@@ -438,4 +470,56 @@ func uploadIteration(t *testing.T, h *harness, bearer string, vehicle uuid.UUID,
 		t.Fatalf("upload: %d", resp.StatusCode)
 	}
 	return it
+}
+
+func TestKeyRotation(t *testing.T) {
+	a, b := newFederation(t)
+	ctx := context.Background()
+	const vin = "WBAFR7C5XDC123456"
+	annaID := uuid.New()
+	anna := a.named(annaID, "Anna", managerRights)
+	boris := b.named(uuid.New(), "Boris", transferTechRights)
+	var v Vehicle
+	if code := a.do("POST", "/v1/vehicles", anna, map[string]any{"ecu_model_id": mevdID, "vin": vin, "make": "BMW", "model": "535i"}, &v); code != 201 {
+		t.Fatalf("register: %d", code)
+	}
+	uploadIteration(t, a.harness, anna, v.ID, bytes.Repeat([]byte{7}, 4096), nil, "")
+
+	// B asks while A has its first key; B pins it.
+	var r1 Transfer
+	if code := b.do("POST", "/v1/transfers", boris, map[string]any{"vin": vin, "source_server_url": a.url()}, &r1); code != 201 {
+		t.Fatalf("request: %d", code)
+	}
+	first, _ := b.store.Peer(ctx, a.url())
+
+	// A rotates its key, endorsed by the old one, then approves. Its
+	// decision reaches B signed with the new key, which B follows.
+	a.rotate(t, true)
+	var approved Transfer
+	if code := a.do("POST", "/v1/transfers/"+r1.ID.String()+"/approve", anna, map[string]any{"scope": Scope{Maps: true}}, &approved); code != 200 || !*approved.DecisionDelivered {
+		t.Fatalf("approve after rotating: %d %+v", code, approved)
+	}
+	pinned, _ := b.store.Peer(ctx, a.url())
+	if pinned.KeyID == first.KeyID || pinned.KeyID != federation.KeyID(a.key.Public().(ed25519.PublicKey)) || pinned.PendingKeyID != "" {
+		t.Fatalf("B didn't follow the rotation: %+v", pinned)
+	}
+
+	// A rotates again before B seeds; the manifest, signed as it is
+	// served, verifies with the key B follows to.
+	a.rotate(t, true)
+	var seeded Vehicle
+	if code := b.do("POST", "/v1/vehicles/seed", boris, map[string]any{"transfer_id": r1.ID}, &seeded); code != 201 {
+		t.Fatalf("seed across a rotation: %d", code)
+	}
+
+	// A key change nobody endorsed waits for a manager at B.
+	a.rotate(t, false)
+	var e errorBody
+	if code := b.do("POST", "/v1/transfers", boris, map[string]any{"vin": "WBA3A5C50CF256651", "source_server_url": a.url()}, &e); code != 409 || e.Error != "peer_key_changed" {
+		t.Fatalf("unendorsed change: %d %+v", code, e)
+	}
+	held, _ := b.store.Peer(ctx, a.url())
+	if held.PendingKeyID != federation.KeyID(a.key.Public().(ed25519.PublicKey)) {
+		t.Fatalf("pending: %+v", held)
+	}
 }

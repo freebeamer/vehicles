@@ -146,12 +146,11 @@ func (s *Server) seed(ctx context.Context, c caller, transferID uuid.UUID) (Vehi
 	if exists {
 		return Vehicle{}, fmt.Errorf("%w: archive the existing vehicle with this VIN first", ErrDuplicateVIN)
 	}
-	peer, err := s.store.Peer(ctx, t.PeerServerURL)
+	// Contact the holder afresh: this follows an endorsed key rotation
+	// since the request, and refuses an unendorsed key change.
+	peer, _, err := s.contactPeer(ctx, t.PeerServerURL)
 	if err != nil {
 		return Vehicle{}, err
-	}
-	if peer.BlockedAt != nil {
-		return Vehicle{}, ErrPeerBlocked
 	}
 
 	resp, err := s.signedCall(ctx, peer, http.MethodGet, "/federation/v1/bundles/"+t.ID.String()+"/manifest", nil, maxManifestBytes)
@@ -165,7 +164,14 @@ func (s *Server) seed(ctx context.Context, c caller, transferID uuid.UUID) (Vehi
 	default:
 		return Vehicle{}, fmt.Errorf("%w (manifest: status %d)", ErrPeerRefused, resp.Status)
 	}
-	if err := federation.VerifyManifest(resp.Header.Get(federation.ManifestSignatureHeader), peer.KeyID, peer.publicKey, resp.Body); err != nil {
+	sigHeader := resp.Header.Get(federation.ManifestSignatureHeader)
+	if kid := federation.ManifestKeyID(sigHeader); kid != "" && kid != peer.KeyID {
+		// Signed with a key we haven't pinned: follow it if endorsed.
+		if peer, err = s.repin(ctx, peer, kid); err != nil {
+			return Vehicle{}, err
+		}
+	}
+	if err := federation.VerifyManifest(sigHeader, peer.KeyID, peer.publicKey, resp.Body); err != nil {
 		return Vehicle{}, err
 	}
 	var m Manifest

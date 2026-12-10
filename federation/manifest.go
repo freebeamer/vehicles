@@ -30,6 +30,16 @@ func ManifestSignature(key ed25519.PrivateKey, manifest []byte) []byte {
 	return ed25519.Sign(key, append([]byte(ManifestContext), manifest...))
 }
 
+// ManifestKeyID is the key a manifest signature header names.
+func ManifestKeyID(header string) string {
+	rawKey, _, _ := strings.Cut(header, ", ")
+	id, err := strconv.Unquote(strings.TrimPrefix(rawKey, "keyid="))
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
 // VerifyManifest checks header against the signer's pinned key.
 func VerifyManifest(header string, keyID string, key ed25519.PublicKey, manifest []byte) error {
 	rawKey, rawSig, ok := strings.Cut(header, ", ")

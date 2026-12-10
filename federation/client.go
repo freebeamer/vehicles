@@ -123,6 +123,8 @@ type Identity struct {
 		ID        string `json:"id"`
 		PublicKey string `json:"ed25519_public_key"`
 	} `json:"keys"`
+	// Endorsements of each new key by the one before, for rotations.
+	Endorsements []Endorsement `json:"endorsements,omitempty"`
 }
 
 // Key returns the published key with that ID.
@@ -179,6 +181,9 @@ func FetchIdentity(ctx context.Context, client *http.Client, allow AllowList, se
 	}
 	if _, _, ok := id.FirstKey(); !ok {
 		return Identity{}, fmt.Errorf("%w: it publishes no server key", ErrNotFederated)
+	}
+	if len(id.Endorsements) > 64 {
+		return Identity{}, fmt.Errorf("%w: too many key endorsements", ErrNotFederated)
 	}
 	if len(id.GarageName) > 200 {
 		id.GarageName = id.GarageName[:200]

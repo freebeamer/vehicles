@@ -96,7 +96,8 @@ for the full design.
   `content-digest`, `date` and the signer's `FreeBeamer-Server` URL, with a
   nonce. Calls more than 5 minutes off, or reusing a nonce, are refused.
 - **Key pinning:** a peer's key is pinned on first contact. A changed key is
-  held until a manager accepts it (`accept-key`).
+  held until a manager accepts it (`accept-key`), unless the pinned key
+  endorsed it (see "Rotating the server key").
 - **Peer URLs:** they must be `https`. Connections to loopback, private,
   link-local and similar addresses are refused, checking the address
   actually dialled. `--federation-allow-hosts` lifts both rules for named
@@ -123,11 +124,35 @@ for the full design.
   transfer twice, or while B has an active vehicle with that VIN, is refused.
 - **One garage per deployment:** a deployment federates for one garage
   (`--federation-garage-id`).
-- **Key rotation:** changing the server key makes bundles approved before
-  the change fail to verify; ask for those again.
 
 Turn it on with `deploy/docker-compose.federation.yml` (see the comments in
-it). Iterations and sessions recorded from now on keep the technician's name
+it).
+
+### Rotating the server key
+
+```sh
+freebeamer-vehicles federation-key rotate --current federation-key.pem --out federation-key.next.pem
+```
+
+This writes a new key and prints three things: its public half, and an
+*endorsement*, which is the new key signed by the current one. To switch:
+
+1. Set the new public key as the garage service's
+   `FREEBEAMER_FEDERATION_PUBLIC_KEY`.
+2. Add the endorsement to its `FREEBEAMER_FEDERATION_KEY_ENDORSEMENTS`, keeping
+   the earlier ones. This list is comma-separated.
+3. Point the vehicles service at the new key.
+4. Restart both services.
+
+Other servers find the endorsement in `/.well-known/freebeamer` the next
+time they talk to yours. They follow the chain of endorsements from the key
+they pinned to the new one, across any number of rotations, without a
+manager's help. Manifests are signed when they are served, so bundles
+approved before the rotation still verify.
+
+A key change with no endorsement, such as after a lost or stolen key,
+still waits at each peer until a manager there accepts it. Keep the old key
+offline once the rotation is done. Iterations and sessions recorded from now on keep the technician's name
 from their access token, for the bundle.
 
 ## API
