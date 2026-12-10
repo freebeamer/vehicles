@@ -79,6 +79,57 @@ relay pairing work (phase 6).
 VINs are personal data: only members of the vehicle's garage can see them, and
 they are never logged.
 
+## History transfers between garages
+
+When a car moves from garage A to garage B, B asks A's server for its
+history by VIN. Nothing leaves A until a manager there approves that request
+and chooses what to send. B then creates the vehicle from it. A's records are
+not changed. See the [plan](https://github.com/freebeamer/core/blob/main/docs/vehicle-garage-accounts-services-plan.md#vehicle-history-transfer-between-garages-federated)
+for the full design.
+
+- **Identity:** each server has an Ed25519 key (`federation-key create`). The
+  garage service publishes its public half at `/.well-known/freebeamer`,
+  along with `server_url`, `garage_name`, `federation_api` (this service's
+  public URL) and whether transfers are accepted.
+- **Signed calls:** server-to-server calls are signed with RFC 9421 HTTP
+  message signatures (`ed25519`) over method, authority, path,
+  `content-digest`, `date` and the signer's `FreeBeamer-Server` URL, with a
+  nonce. Calls more than 5 minutes off, or reusing a nonce, are refused.
+- **Key pinning:** a peer's key is pinned on first contact. A changed key is
+  held until a manager accepts it (`accept-key`).
+- **Peer URLs:** they must be `https`. Connections to loopback, private,
+  link-local and similar addresses are refused, checking the address
+  actually dialled. `--federation-allow-hosts` lifts both rules for named
+  hosts and is meant for tests.
+- **Answers:** a request always gets `202`, whether or not A has the VIN.
+  A's inbox only shows requests that match one of its vehicles. Requests
+  left unanswered for 14 days, matched or not, are answered "declined", so
+  the requester can't tell which garages have seen a car.
+- **Turning requests off:** the garage setting `incoming_transfers_enabled`
+  refuses new requests with `403 transfers_disabled` within 30 seconds of the
+  change. Pending requests and approved bundles are unaffected. Up to 30
+  requests an hour are accepted from each server, and a server can be
+  blocked.
+- **The bundle:** a JSON manifest signed with A's key, plus the files it
+  lists by SHA-256: BINs, definitions if chosen, and one NDJSON file of
+  readings per ended session. It names technicians, never account IDs or
+  emails. It can be downloaded for 7 days, by the requesting server only.
+- **Seeding at B:** B checks the signature, every file's size and hash, and
+  the limits (5000 files, 1 GiB each, 8 GiB in all) before creating anything.
+  It runs its own identification and checksum checks on each BIN. Then it
+  creates the vehicle, profile, iterations (numbers kept) and sessions with
+  readings in one transaction. Imported work carries `imported_transfer` and
+  `imported_technician` and is never credited to a B account. Seeding a
+  transfer twice, or while B has an active vehicle with that VIN, is refused.
+- **One garage per deployment:** a deployment federates for one garage
+  (`--federation-garage-id`).
+- **Key rotation:** changing the server key makes bundles approved before
+  the change fail to verify; ask for those again.
+
+Turn it on with `deploy/docker-compose.federation.yml` (see the comments in
+it). Iterations and sessions recorded from now on keep the technician's name
+from their access token, for the bundle.
+
 ## API
 
 | Method and path | Right | Purpose |
@@ -102,7 +153,21 @@ they are never logged.
 | `GET /v1/vehicles/{id}/live-sessions/{session}` | `live.read` | One session, with `reading_count`, `rejected_count`, `device_id` |
 | `POST /v1/vehicles/{id}/live-sessions/{session}/end` | `live.record` | End it. `409 session_ended` |
 | `GET /v1/vehicles/{id}/live-sessions/{session}/readings?after_sequence=&limit=` | `live.read` | Readings in sequence order, up to 5000 a page, with `more` |
-| `GET /healthz` | none | Checks the database; reports `live_ingest` |
+| `POST /v1/transfers` | `vehicles.transfer` | Ask another garage's server for a car's history: `{vin, source_server_url, message}`. `409 transfers_disabled`, `502 peer_refused` / `peer_unreachable` |
+| `GET /v1/transfers?direction=in\|out` | `vehicles.read` | Requests received (only those matching one of the garage's vehicles) or sent |
+| `GET /v1/transfers/{id}` | `vehicles.read` | One transfer |
+| `POST /v1/transfers/{id}/approve` | `vehicles.transfer.approve` | `{scope: {profile, maps, definitions, readings}}`: build, sign and offer the history |
+| `POST /v1/transfers/{id}/decline` | `vehicles.transfer.approve` | Decline |
+| `POST /v1/vehicles/seed` | `vehicles.transfer` | `{transfer_id}`: download and verify an approved history and create the vehicle. `409 duplicate_vin`, `409 already_seeded`, `410 bundle_expired` |
+| `GET /v1/federation/peers` | `garage.manage` | Servers this one has talked to, with pinned and pending keys |
+| `POST /v1/federation/peers/block`, `…/unblock` | `garage.manage` | `{server_url}`: refuse (or accept again) one server's requests |
+| `POST /v1/federation/peers/accept-key` | `garage.manage` | `{server_url, key_id}`: accept a server's changed key |
+| `GET /healthz` | none | Checks the database; reports `live_ingest` and `federation` (with the server key ID) |
+
+Transfer endpoints need the caller to be in the garage this server
+federates for (`409 federation_unavailable` otherwise). Other servers call
+`/federation/v1/…` with signed requests; account tokens are never accepted
+there.
 
 ## Running
 

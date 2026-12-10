@@ -73,9 +73,10 @@ func (ls LiveSession) TelemetrySession(v Vehicle) telemetry.Session {
 }
 
 type NewLiveSession struct {
-	MapIteration *int // the iteration number flashed on the car, if known
-	Notes        string
-	TechnicianID uuid.UUID
+	MapIteration   *int // the iteration number flashed on the car, if known
+	Notes          string
+	TechnicianID   uuid.UUID
+	TechnicianName string
 }
 
 // StartLiveSession opens a recording for a vehicle. The catalog is the
@@ -112,9 +113,9 @@ func (s *Store) StartLiveSession(ctx context.Context, garageID, vehicleID uuid.U
 		iteration = &id
 	}
 	id := uuid.New()
-	_, err = s.pool.Exec(ctx, `INSERT INTO live_sessions (id, vehicle_id, technician_id, map_iteration_id, catalog_id, catalog_version, notes, started_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		id, vehicleID, in.TechnicianID, iteration, catalog, telemetry.MG1CatalogVersion, strings.TrimSpace(in.Notes), now())
+	_, err = s.pool.Exec(ctx, `INSERT INTO live_sessions (id, vehicle_id, technician_id, technician_name, map_iteration_id, catalog_id, catalog_version, notes, started_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		id, vehicleID, in.TechnicianID, in.TechnicianName, iteration, catalog, telemetry.MG1CatalogVersion, strings.TrimSpace(in.Notes), now())
 	if err != nil {
 		return LiveSession{}, Vehicle{}, err
 	}

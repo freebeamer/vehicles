@@ -27,6 +27,8 @@ type Config struct {
 	Verifier Verifier
 	// Ingester, if set, records live readings; nil means no relay.
 	Ingester *Ingester
+	// Federation, if set, turns on history transfers with other servers.
+	Federation *FederationConfig
 }
 
 type Server struct {
@@ -34,6 +36,7 @@ type Server struct {
 	blobs    *BlobStore
 	verifier Verifier
 	ingester *Ingester
+	fed      *fed
 	mux      *http.ServeMux
 }
 
@@ -41,7 +44,11 @@ func NewServer(cfg Config) (*Server, error) {
 	if cfg.Store == nil || cfg.Blobs == nil || cfg.Verifier == nil {
 		return nil, errors.New("vehicles: store, blob store and verifier are required")
 	}
-	s := &Server{store: cfg.Store, blobs: cfg.Blobs, verifier: cfg.Verifier, ingester: cfg.Ingester, mux: http.NewServeMux()}
+	f, err := newFed(cfg.Federation)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{store: cfg.Store, blobs: cfg.Blobs, verifier: cfg.Verifier, ingester: cfg.Ingester, fed: f, mux: http.NewServeMux()}
 	m := s.mux
 	m.HandleFunc("GET /healthz", s.healthz)
 	m.HandleFunc("GET /v1/ecu-models", s.member("", s.listECUModels))
@@ -55,6 +62,7 @@ func NewServer(cfg Config) (*Server, error) {
 	m.HandleFunc("PUT /v1/vehicles/{vehicle}/profile", s.member("vehicles.write", s.setProfile))
 	s.routeIterations()
 	s.routeLive()
+	s.routeTransfers()
 	return s, nil
 }
 
@@ -119,6 +127,7 @@ func decode(w http.ResponseWriter, r *http.Request, into any, limit int64) bool 
 type caller struct {
 	garageID  uuid.UUID
 	accountID uuid.UUID
+	name      string // display name, for the record of who did the work
 }
 
 type memberHandler func(w http.ResponseWriter, r *http.Request, c caller)
@@ -147,7 +156,11 @@ func (s *Server) member(right string, next memberHandler) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "forbidden", "requires "+right)
 			return
 		}
-		next(w, r, caller{garageID: garageID, accountID: accountID})
+		name := strings.TrimSpace(claims.Name)
+		if len(name) > 200 {
+			name = name[:200]
+		}
+		next(w, r, caller{garageID: garageID, accountID: accountID, name: name})
 	}
 }
 
@@ -187,7 +200,11 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "database_unavailable", "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "live_ingest": s.ingester.Status()})
+	health := map[string]string{"status": "ok", "live_ingest": s.ingester.Status(), "federation": "disabled"}
+	if s.fed != nil {
+		health["federation"], health["federation_key_id"] = "enabled", s.fed.signer.KeyID()
+	}
+	writeJSON(w, http.StatusOK, health)
 }
 
 func (s *Server) listECUModels(w http.ResponseWriter, r *http.Request, c caller) {

@@ -45,7 +45,13 @@ type Staged struct {
 	store  *BlobStore
 }
 
-func (b *BlobStore) Stage(r io.Reader, max int64) (*Staged, error) {
+func (b *BlobStore) Stage(r io.Reader, max int64) (*Staged, error) { return b.stage(r, max, true) }
+
+// StageFile is Stage without keeping the bytes in memory, for large
+// files (readings); Open reads the staged copy.
+func (b *BlobStore) StageFile(r io.Reader, max int64) (*Staged, error) { return b.stage(r, max, false) }
+
+func (b *BlobStore) stage(r io.Reader, max int64, keep bool) (*Staged, error) {
 	f, err := os.CreateTemp(filepath.Join(b.dir, "tmp"), "upload-*")
 	if err != nil {
 		return nil, err
@@ -61,7 +67,11 @@ func (b *BlobStore) Stage(r io.Reader, max int64) (*Staged, error) {
 	h := sha256.New()
 	var buf limitedBuffer
 	buf.max = max
-	n, err := io.Copy(io.MultiWriter(f, h, &buf), io.LimitReader(r, max+1))
+	w := io.MultiWriter(f, h)
+	if keep {
+		w = io.MultiWriter(f, h, &buf)
+	}
+	n, err := io.Copy(w, io.LimitReader(r, max+1))
 	if err != nil && !errors.Is(err, errOverLimit) {
 		return nil, err
 	}
@@ -96,6 +106,39 @@ func (s *Staged) Commit() error {
 }
 
 func (s *Staged) Discard() { os.Remove(s.tmp) }
+
+// Open reads the staged (not yet committed) copy.
+func (s *Staged) Open() (*os.File, error) { return os.Open(s.tmp) }
+
+// Has reports whether a file is stored.
+func (b *BlobStore) Has(sha string) bool {
+	if !shaPattern.MatchString(sha) {
+		return false
+	}
+	_, err := os.Stat(b.path(sha))
+	return err == nil
+}
+
+// Open streams a stored file without checking its hash; the reader of a
+// federated download checks it.
+func (b *BlobStore) Open(sha string) (*os.File, int64, error) {
+	if !shaPattern.MatchString(sha) {
+		return nil, 0, ErrBlobMissing
+	}
+	f, err := os.Open(b.path(sha))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, 0, ErrBlobMissing
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, 0, err
+	}
+	return f, st.Size(), nil
+}
 
 // Read returns a stored file's bytes after checking they still hash to
 // sha, so corruption on disk is reported instead of served.
