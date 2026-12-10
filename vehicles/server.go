@@ -23,20 +23,22 @@ type Verifier interface {
 
 type Config struct {
 	Store    *Store
+	Blobs    *BlobStore
 	Verifier Verifier
 }
 
 type Server struct {
 	store    *Store
+	blobs    *BlobStore
 	verifier Verifier
 	mux      *http.ServeMux
 }
 
 func NewServer(cfg Config) (*Server, error) {
-	if cfg.Store == nil || cfg.Verifier == nil {
-		return nil, errors.New("vehicles: store and verifier are required")
+	if cfg.Store == nil || cfg.Blobs == nil || cfg.Verifier == nil {
+		return nil, errors.New("vehicles: store, blob store and verifier are required")
 	}
-	s := &Server{store: cfg.Store, verifier: cfg.Verifier, mux: http.NewServeMux()}
+	s := &Server{store: cfg.Store, blobs: cfg.Blobs, verifier: cfg.Verifier, mux: http.NewServeMux()}
 	m := s.mux
 	m.HandleFunc("GET /healthz", s.healthz)
 	m.HandleFunc("GET /v1/ecu-models", s.member("", s.listECUModels))
@@ -48,6 +50,7 @@ func NewServer(cfg Config) (*Server, error) {
 	m.HandleFunc("POST /v1/vehicles/{vehicle}/restore", s.member("vehicles.write", s.restoreVehicle))
 	m.HandleFunc("GET /v1/vehicles/{vehicle}/profile", s.member("vehicles.read", s.getProfile))
 	m.HandleFunc("PUT /v1/vehicles/{vehicle}/profile", s.member("vehicles.write", s.setProfile))
+	s.routeIterations()
 	return s, nil
 }
 

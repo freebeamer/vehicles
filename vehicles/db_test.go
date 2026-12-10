@@ -257,6 +257,7 @@ type harness struct {
 	store  *Store
 	srv    *httptest.Server
 	signer *token.Signer
+	blobs  *BlobStore
 }
 
 func newHarness(t *testing.T) *harness {
@@ -264,13 +265,17 @@ func newHarness(t *testing.T) *harness {
 	s := testStore(t)
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	signer := token.NewSigner(key)
-	server, err := NewServer(Config{Store: s, Verifier: localVerifier{token.NewVerifier(signer.Public())}})
+	blobs, err := NewBlobStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(Config{Store: s, Blobs: blobs, Verifier: localVerifier{token.NewVerifier(signer.Public())}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(server.Handler())
 	t.Cleanup(srv.Close)
-	return &harness{t: t, store: s, srv: srv, signer: signer}
+	return &harness{t: t, store: s, srv: srv, signer: signer, blobs: blobs}
 }
 
 var (

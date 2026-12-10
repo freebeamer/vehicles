@@ -5,7 +5,8 @@ iterations and recorded live readings. Phases 3–5 and 7 of
 [the services plan](https://github.com/freebeamer/core/blob/main/docs/vehicle-garage-accounts-services-plan.md).
 
 > [!WARNING]
-> Experimental software. Work in progress: phase 3 (registry) so far.
+> Experimental software. Work in progress: the registry (phase 3) and map
+> iterations (phase 4) so far.
 
 Every request carries an [accounts](https://github.com/freebeamer/accounts)
 access token (sign in at [auth](https://github.com/freebeamer/auth), exchange
@@ -29,6 +30,20 @@ auth tuner ID) is recorded as who registered or changed each vehicle.
   channels for one BIN and definition), checked with core's
   `vehicleprofile.Validate`. Its ECU family, if given, must match the
   vehicle's.
+- **Map iterations:** every upload of a vehicle's BIN, with its definition
+  (`.xdf`, `.a2l` or `.mapdef`) if given, is a numbered, immutable iteration
+  (1, 2, 3 …). Each records:
+  - its kind (`stock`, `tune` or `revert`) and its parent iteration;
+  - the technician, from the access token, and any notes;
+  - what core found in the BIN when it was uploaded: the ECU identification and
+    the checksum verification.
+
+  Invalid checksums never block an upload: a work-in-progress tune may have
+  them. They come back as `warnings`, with mismatches against the vehicle's ECU
+  model or installed software, and a BIN identical to its parent's.
+- **Files** are stored on disk once per SHA-256 (`--blob-dir`), written to a
+  temporary file and renamed into place. A download is checked against its
+  hash first, so a damaged file is refused instead of served.
 
 VINs are personal data: only members of the vehicle's garage can see them, and
 they are never logged.
@@ -46,6 +61,11 @@ they are never logged.
 | `POST /v1/vehicles/{id}/restore` | `vehicles.write` | Undo archive. `409 duplicate_vin` if the VIN was reused meanwhile |
 | `GET /v1/vehicles/{id}/profile` | `vehicles.read` | The vehicle's profile |
 | `PUT /v1/vehicles/{id}/profile` | `vehicles.write` | `{binding_profile}`; `null` clears it. `422 profile_mismatch` |
+| `GET /v1/vehicles/{id}/iterations` | `maps.read` | The vehicle's iterations, oldest first |
+| `POST /v1/vehicles/{id}/iterations` | `maps.upload` | `multipart/form-data`: `bin` file (up to 32 MiB), optional `definition` file (16 MiB), `kind`, `parent` (an iteration number; default the latest), `notes` |
+| `GET /v1/vehicles/{id}/iterations/{n}` | `maps.read` | One iteration |
+| `GET /v1/vehicles/{id}/iterations/{n}/bin` | `maps.read` | Download the BIN; `X-Content-SHA256` header |
+| `GET /v1/vehicles/{id}/iterations/{n}/definition` | `maps.read` | Download the definition |
 | `GET /healthz` | none | Checks the database |
 
 ## Running
@@ -60,7 +80,8 @@ cp .env.example .env      # same value as accounts/deploy/.env
 docker compose up -d --build
 ```
 
-The service listens on `127.0.0.1:8099`.
+The service listens on `127.0.0.1:8099`. Map files are kept in the
+`freebeamer-vehicles-files` volume: back it up together with the database.
 
 ## Tests
 
@@ -70,6 +91,11 @@ FREEBEAMER_VEHICLES_TEST_DATABASE_URL=postgres://… go test ./...
 
 Without the variable the database tests skip. CI runs them against a
 PostgreSQL service container.
+
+`FREEBEAMER_MEVD_FIXTURE_DIR` adds a check against a real MEVD17.2.6 stock
+read: the directory must hold core's private fixtures
+`00000FEF81A001_original.bin` and `00000FEF81A001.xdf`. They aren't in this
+repository or in CI.
 
 ## License
 
