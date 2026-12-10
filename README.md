@@ -5,8 +5,8 @@ iterations and recorded live readings. Phases 3–5 and 7 of
 [the services plan](https://github.com/freebeamer/core/blob/main/docs/vehicle-garage-accounts-services-plan.md).
 
 > [!WARNING]
-> Experimental software. Work in progress: the registry (phase 3) and map
-> iterations (phase 4) so far.
+> Experimental software. Work in progress: the registry (phase 3), map
+> iterations (phase 4) and live sessions (phase 5) so far.
 
 Every request carries an [accounts](https://github.com/freebeamer/accounts)
 access token (sign in at [auth](https://github.com/freebeamer/auth), exchange
@@ -44,6 +44,37 @@ auth tuner ID) is recorded as who registered or changed each vehicle.
 - **Files** are stored on disk once per SHA-256 (`--blob-dir`), written to a
   temporary file and renamed into place. A download is checked against its
   hash first, so a damaged file is refused instead of served.
+- **Live sessions:** a technician starts one for a vehicle, optionally naming
+  the iteration flashed on it. The response's `telemetry_session` is what the
+  phone sends as every sample's `session`: the session ID (32 hex digits), the
+  live-data catalog, and the vehicle from the registry. Every reading the
+  phone sends through the relay under that ID is stored, **permanently**, with
+  the session's technician.
+  - The first reading pins the session to its device. Readings from another
+    device, for another catalog, or with invalid values are refused and
+    counted (`rejected_count`).
+  - A repeated reading is ignored, and one arriving after the session ended (a
+    phone's offline spool) is still stored.
+  - Sessions with no reading for `--idle-timeout` (30 minutes) are ended as
+    `idle`.
+
+  Bosch MEVD17.2.6 has no established live-data catalog yet, so its sessions
+  use core's MG1 monitor catalog, and the start response says so.
+
+### Recording from the relay
+
+With `--relay-url` (and `$FREEBEAMER_RELAY_ADMIN_TOKEN`), the service follows
+the relay's live feed (`/v1/live`) and keeps only the readings of sessions it
+started. Whenever it (re)connects, it also fetches each recent session's
+samples still held by the relay (`GET /v1/sessions/{id}/samples`). So an
+outage shorter than the relay's retention (`--relay-retention`, its
+`--prune-after`, 30 minutes) loses nothing. Against a relay without that
+endpoint, only the live feed is recorded, and the log says so. `/healthz`
+reports `live_ingest`: `connected`, `disconnected` or `disabled`.
+
+The relay's admin token can do more than read: it can also pair and revoke
+devices. A read-only service credential for the relay is planned with the
+relay pairing work (phase 6).
 
 VINs are personal data: only members of the vehicle's garage can see them, and
 they are never logged.
@@ -66,7 +97,12 @@ they are never logged.
 | `GET /v1/vehicles/{id}/iterations/{n}` | `maps.read` | One iteration |
 | `GET /v1/vehicles/{id}/iterations/{n}/bin` | `maps.read` | Download the BIN; `X-Content-SHA256` header |
 | `GET /v1/vehicles/{id}/iterations/{n}/definition` | `maps.read` | Download the definition |
-| `GET /healthz` | none | Checks the database |
+| `GET /v1/vehicles/{id}/live-sessions?limit=N` | `live.read` | The vehicle's live sessions, newest first |
+| `POST /v1/vehicles/{id}/live-sessions` | `live.record` | Start one: `{map_iteration, notes}`, both optional. Returns `session`, `telemetry_session`, `warnings` |
+| `GET /v1/vehicles/{id}/live-sessions/{session}` | `live.read` | One session, with `reading_count`, `rejected_count`, `device_id` |
+| `POST /v1/vehicles/{id}/live-sessions/{session}/end` | `live.record` | End it. `409 session_ended` |
+| `GET /v1/vehicles/{id}/live-sessions/{session}/readings?after_sequence=&limit=` | `live.read` | Readings in sequence order, up to 5000 a page, with `more` |
+| `GET /healthz` | none | Checks the database; reports `live_ingest` |
 
 ## Running
 

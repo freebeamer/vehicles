@@ -25,12 +25,15 @@ type Config struct {
 	Store    *Store
 	Blobs    *BlobStore
 	Verifier Verifier
+	// Ingester, if set, records live readings; nil means no relay.
+	Ingester *Ingester
 }
 
 type Server struct {
 	store    *Store
 	blobs    *BlobStore
 	verifier Verifier
+	ingester *Ingester
 	mux      *http.ServeMux
 }
 
@@ -38,7 +41,7 @@ func NewServer(cfg Config) (*Server, error) {
 	if cfg.Store == nil || cfg.Blobs == nil || cfg.Verifier == nil {
 		return nil, errors.New("vehicles: store, blob store and verifier are required")
 	}
-	s := &Server{store: cfg.Store, blobs: cfg.Blobs, verifier: cfg.Verifier, mux: http.NewServeMux()}
+	s := &Server{store: cfg.Store, blobs: cfg.Blobs, verifier: cfg.Verifier, ingester: cfg.Ingester, mux: http.NewServeMux()}
 	m := s.mux
 	m.HandleFunc("GET /healthz", s.healthz)
 	m.HandleFunc("GET /v1/ecu-models", s.member("", s.listECUModels))
@@ -51,6 +54,7 @@ func NewServer(cfg Config) (*Server, error) {
 	m.HandleFunc("GET /v1/vehicles/{vehicle}/profile", s.member("vehicles.read", s.getProfile))
 	m.HandleFunc("PUT /v1/vehicles/{vehicle}/profile", s.member("vehicles.write", s.setProfile))
 	s.routeIterations()
+	s.routeLive()
 	return s, nil
 }
 
@@ -183,7 +187,7 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "database_unavailable", "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "live_ingest": s.ingester.Status()})
 }
 
 func (s *Server) listECUModels(w http.ResponseWriter, r *http.Request, c caller) {
