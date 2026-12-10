@@ -220,3 +220,44 @@ func TestKeyIDVector(t *testing.T) {
 		t.Fatalf("KeyID: %s", got)
 	}
 }
+
+func TestRotationChain(t *testing.T) {
+	_, k1, _ := ed25519.GenerateKey(rand.Reader)
+	_, k2, _ := ed25519.GenerateKey(rand.Reader)
+	_, k3, _ := ed25519.GenerateKey(rand.Reader)
+	_, stranger, _ := ed25519.GenerateKey(rand.Reader)
+	pub := func(k ed25519.PrivateKey) ed25519.PublicKey { return k.Public().(ed25519.PublicKey) }
+	id1, id3 := KeyID(pub(k1)), KeyID(pub(k3))
+
+	// Two rotations, published out of order; the chain is followed.
+	id := Identity{Endorsements: []Endorsement{Endorse(k2, pub(k3)), Endorse(k1, pub(k2))}}
+	if got, ok := id.Rotated(id1, pub(k1), id3); !ok || !got.Equal(pub(k3)) {
+		t.Fatal("chain k1 -> k2 -> k3 not followed")
+	}
+	// The compact form survives a round trip.
+	e, err := ParseEndorsement(Endorse(k1, pub(k2)).String())
+	if err != nil || e != Endorse(k1, pub(k2)) {
+		t.Fatalf("round trip: %v", err)
+	}
+	// An endorsement by a key that isn't pinned doesn't count …
+	forged := Identity{Endorsements: []Endorsement{Endorse(stranger, pub(k3))}}
+	if _, ok := forged.Rotated(id1, pub(k1), id3); ok {
+		t.Fatal("followed an endorsement by an unknown key")
+	}
+	// … nor one claiming to be by the pinned key but signed by another.
+	bad := Endorse(stranger, pub(k3))
+	bad.By = id1
+	if _, ok := (Identity{Endorsements: []Endorsement{bad}}).Rotated(id1, pub(k1), id3); ok {
+		t.Fatal("followed a forged endorsement")
+	}
+	// Nor one whose key was swapped after signing.
+	swapped := Endorse(k1, pub(k2))
+	swapped.PublicKey, swapped.KeyID = base64.StdEncoding.EncodeToString(pub(stranger)), KeyID(pub(stranger))
+	if _, ok := (Identity{Endorsements: []Endorsement{swapped}}).Rotated(id1, pub(k1), KeyID(pub(stranger))); ok {
+		t.Fatal("followed an endorsement with a swapped key")
+	}
+	// Staying on the pinned key isn't a rotation.
+	if _, ok := id.Rotated(id1, pub(k1), id1); ok {
+		t.Fatal("no-op reported as a rotation")
+	}
+}

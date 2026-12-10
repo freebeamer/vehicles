@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -227,6 +228,16 @@ func (s *Store) seePeer(ctx context.Context, id federation.Identity, keyID strin
 		return Peer{}, err
 	}
 	if p.KeyID != keyID {
+		// A rotation the pinned key endorsed: follow it.
+		if pub, ok := id.Rotated(p.KeyID, p.publicKey, keyID); ok && pub.Equal(key) {
+			if _, err := s.pool.Exec(ctx, `UPDATE federation_peers SET key_id = $2, public_key = $3, pending_key_id = NULL, pending_public_key = NULL,
+					pending_since = NULL, federation_api = $4, garage_name = $5, last_seen = $6 WHERE server_url = $1 AND key_id = $7`,
+				id.ServerURL, keyID, []byte(key), id.FederationAPI, id.GarageName, at, p.KeyID); err != nil {
+				return Peer{}, err
+			}
+			log.Printf("vehicles: %s rotated its server key %s -> %s (endorsed)", id.ServerURL, p.KeyID, keyID)
+			return s.Peer(ctx, id.ServerURL)
+		}
 		if p.PendingKeyID != keyID {
 			if _, err := s.pool.Exec(ctx, `UPDATE federation_peers SET pending_key_id = $2, pending_public_key = $3, pending_since = $4 WHERE server_url = $1`,
 				id.ServerURL, keyID, []byte(key), at); err != nil {
@@ -316,6 +327,21 @@ func (s *Server) contactPeer(ctx context.Context, serverURL string) (Peer, feder
 		return p, id, ErrPeerBlocked
 	}
 	return p, id, nil
+}
+
+// repin re-reads a peer's identity because it used keyID, which we
+// haven't pinned. An endorsed rotation is followed; anything else is held
+// for a manager (ErrPeerKeyChanged).
+func (s *Server) repin(ctx context.Context, p Peer, keyID string) (Peer, error) {
+	id, err := federation.FetchIdentity(ctx, s.fed.Client, s.fed.Allow, p.ServerURL)
+	if err != nil {
+		return p, err
+	}
+	key, ok := id.Key(keyID)
+	if !ok {
+		return p, federation.ErrManifestSignature
+	}
+	return s.store.seePeer(ctx, id, keyID, key, s.fed.now())
 }
 
 type peerResponse struct {

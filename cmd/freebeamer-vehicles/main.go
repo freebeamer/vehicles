@@ -38,6 +38,7 @@ Usage:
                        --public-vehicles-url URL --garage-internal-url URL] [--federation-allow-hosts LIST]
   freebeamer-vehicles migrate [--database-url URL]
   freebeamer-vehicles federation-key create --out FILE
+  freebeamer-vehicles federation-key rotate --current FILE --out FILE
   freebeamer-vehicles ecu-model list [--database-url URL]
   freebeamer-vehicles ecu-model add --vendor VENDOR --family FAMILY [--checksum-provider ID] [--telemetry-catalog ID] [--database-url URL]
 
@@ -61,6 +62,10 @@ Vehicle history transfers with other garages' servers are on when --federation-k
 --federation-allow-hosts ($FREEBEAMER_FEDERATION_ALLOW_HOSTS, comma-separated host[:port]) lets
 those peers be plain http on internal addresses: for tests only.
 "federation-key create" writes a new server key and prints its public half for the garage service.
+"federation-key rotate" writes a new key and prints, with its public half, an endorsement of it
+by the current key. Add the endorsement to the garage service's FREEBEAMER_FEDERATION_KEY_ENDORSEMENTS
+(keep earlier ones) and switch both services to the new key: other servers follow the rotation on
+their own. Bundles approved before it stay valid.
 `
 
 func run(args []string, stdout, stderr io.Writer) error {
@@ -74,6 +79,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if len(args) >= 2 && args[0] == "federation-key" && args[1] == "create" {
 		return federationKeyCreate(args[2:], stdout, stderr)
+	}
+	if len(args) >= 2 && args[0] == "federation-key" && args[1] == "rotate" {
+		return federationKeyRotate(args[2:], stdout, stderr)
 	}
 	if len(args) == 0 {
 		return errors.New(strings.TrimSpace(usage))
@@ -280,6 +288,24 @@ func federationConfig(keyFile, garageID, publicGarage, publicVehicles, garageInt
 	}, nil
 }
 
+// writeNewKey writes a new server key to path, which must not exist.
+func writeNewKey(path string) (ed25519.PublicKey, error) {
+	pemKey, pub, err := federation.GenerateKey()
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Write(pemKey); err != nil {
+		f.Close()
+		os.Remove(path)
+		return nil, err
+	}
+	return pub, f.Close()
+}
+
 func federationKeyCreate(args []string, stdout, stderr io.Writer) error {
 	set := flag.NewFlagSet("federation-key create", flag.ContinueOnError)
 	set.SetOutput(stderr)
@@ -290,23 +316,39 @@ func federationKeyCreate(args []string, stdout, stderr io.Writer) error {
 	if *out == "" {
 		return errors.New("--out is required")
 	}
-	pemKey, pub, err := federation.GenerateKey()
+	pub, err := writeNewKey(*out)
 	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(pemKey); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "wrote %s (keep it secret; mount it into the vehicles service only)\n", *out)
 	fmt.Fprintf(stdout, "key id: %s\n", federation.KeyID(pub))
 	fmt.Fprintf(stdout, "public key, for the garage service's FREEBEAMER_FEDERATION_PUBLIC_KEY:\n%s\n", base64.StdEncoding.EncodeToString(pub))
+	return nil
+}
+
+func federationKeyRotate(args []string, stdout, stderr io.Writer) error {
+	set := flag.NewFlagSet("federation-key rotate", flag.ContinueOnError)
+	set.SetOutput(stderr)
+	current := set.String("current", "", "the server key in use")
+	out := set.String("out", "", "file to write the new private key to (must not exist)")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	if *current == "" || *out == "" {
+		return errors.New("--current and --out are required")
+	}
+	old, err := federation.LoadKey(*current)
+	if err != nil {
+		return err
+	}
+	pub, err := writeNewKey(*out)
+	if err != nil {
+		return err
+	}
+	e := federation.Endorse(old, pub)
+	fmt.Fprintf(stdout, "wrote %s (keep it secret; mount it into the vehicles service only)\n", *out)
+	fmt.Fprintf(stdout, "key id: %s (was %s)\n", e.KeyID, e.By)
+	fmt.Fprintf(stdout, "public key, for the garage service's FREEBEAMER_FEDERATION_PUBLIC_KEY:\n%s\n", e.PublicKey)
+	fmt.Fprintf(stdout, "endorsement, to add to its FREEBEAMER_FEDERATION_KEY_ENDORSEMENTS (comma-separated, keep earlier ones):\n%s\n", e)
 	return nil
 }

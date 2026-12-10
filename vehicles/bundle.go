@@ -227,7 +227,6 @@ func (s *Server) approveTransfer(ctx context.Context, t Transfer, by uuid.UUID, 
 		return err
 	}
 	staged = append(staged, manifest)
-	sig := federation.ManifestSignature(f.Key, raw)
 	scopeJSON, _ := json.Marshal(scope)
 	return pgx.BeginFunc(ctx, s.store.pool, func(tx pgx.Tx) error {
 		for _, st := range staged {
@@ -238,9 +237,9 @@ func (s *Server) approveTransfer(ctx context.Context, t Transfer, by uuid.UUID, 
 				return err
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE vehicle_transfers SET status = 'approved', scope_json = $2, manifest_sha256 = $3, manifest_signature = $4,
-				decided_by = $5, decided_at = $6, bundle_expires_at = $7
-			WHERE id = $1 AND status = 'pending'`, t.ID, scopeJSON, manifest.SHA256, sig, by, at, at.Add(f.BundleTTL))
+		tag, err := tx.Exec(ctx, `UPDATE vehicle_transfers SET status = 'approved', scope_json = $2, manifest_sha256 = $3,
+				decided_by = $4, decided_at = $5, bundle_expires_at = $6
+			WHERE id = $1 AND status = 'pending'`, t.ID, scopeJSON, manifest.SHA256, by, at, at.Add(f.BundleTTL))
 		if err != nil {
 			return err
 		}
@@ -351,7 +350,9 @@ func (s *Server) serveManifest(w http.ResponseWriter, r *http.Request, p Peer, _
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set(federation.ManifestSignatureHeader, federation.ManifestHeader(s.fed.signer.KeyID(), t.manifestSig))
+	// Signed as it is served, with the current key, so a key rotation
+	// doesn't invalidate bundles approved before it.
+	w.Header().Set(federation.ManifestSignatureHeader, federation.ManifestHeader(s.fed.signer.KeyID(), federation.ManifestSignature(s.fed.Key, raw)))
 	w.Write(raw)
 }
 
