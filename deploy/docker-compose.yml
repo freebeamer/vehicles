@@ -12,10 +12,18 @@ services:
     environment:
       FREEBEAMER_VEHICLES_DATABASE_URL: postgres://vehicles:${FREEBEAMER_VEHICLES_DB_PASSWORD}@freebeamer-postgres:5432/vehicles?sslmode=disable
       FREEBEAMER_ACCOUNTS_JWKS_URL: http://freebeamer-accounts:8080/.well-known/jwks.json
+      FREEBEAMER_VEHICLES_BLOB_DIR: /data/blobs
+    volumes:
+      # Every uploaded BIN and definition. Back it up with the database:
+      # an iteration whose file is lost can't be downloaded.
+      - freebeamer-vehicles-files:/data
     networks:
       - freebeamer
     ports:
       - "127.0.0.1:8099:8080"
+
+volumes:
+  freebeamer-vehicles-files:
 
 networks:
   freebeamer:

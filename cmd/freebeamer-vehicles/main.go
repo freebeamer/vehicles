@@ -27,7 +27,7 @@ func main() {
 const usage = `freebeamer-vehicles: FreeBeamer vehicles, ECU models and profiles
 
 Usage:
-  freebeamer-vehicles serve [--addr HOST:PORT] [--database-url URL] [--accounts-jwks-url URL]
+  freebeamer-vehicles serve [--addr HOST:PORT] [--database-url URL] [--blob-dir DIR] [--accounts-jwks-url URL]
   freebeamer-vehicles migrate [--database-url URL]
   freebeamer-vehicles ecu-model list [--database-url URL]
   freebeamer-vehicles ecu-model add --vendor VENDOR --family FAMILY [--checksum-provider ID] [--telemetry-catalog ID] [--database-url URL]
@@ -36,6 +36,7 @@ ECU models are shared by every garage on this server; adding one is an
 operator action.
 
 --database-url defaults to $FREEBEAMER_VEHICLES_DATABASE_URL.
+--blob-dir (where BINs and definitions are kept) defaults to $FREEBEAMER_VEHICLES_BLOB_DIR, then /data/blobs.
 --accounts-jwks-url defaults to $FREEBEAMER_ACCOUNTS_JWKS_URL, then http://freebeamer-accounts:8080/.well-known/jwks.json.
 `
 
@@ -92,6 +93,11 @@ func serve(args []string, stdout, stderr io.Writer) error {
 		jwks = "http://freebeamer-accounts:8080/.well-known/jwks.json"
 	}
 	jwksURL := set.String("accounts-jwks-url", jwks, "accounts public keys")
+	blobDefault := os.Getenv("FREEBEAMER_VEHICLES_BLOB_DIR")
+	if blobDefault == "" {
+		blobDefault = "/data/blobs"
+	}
+	blobDir := set.String("blob-dir", blobDefault, "directory for map files")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -102,7 +108,11 @@ func serve(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer pool.Close()
-	server, err := vehicles.NewServer(vehicles.Config{Store: store, Verifier: token.NewRemoteVerifier(*jwksURL)})
+	blobs, err := vehicles.NewBlobStore(*blobDir)
+	if err != nil {
+		return err
+	}
+	server, err := vehicles.NewServer(vehicles.Config{Store: store, Blobs: blobs, Verifier: token.NewRemoteVerifier(*jwksURL)})
 	if err != nil {
 		return err
 	}

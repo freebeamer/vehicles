@@ -9,11 +9,13 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /out/freebeamer-vehicles ./cmd/freebeam
 FROM alpine:3.22
 
 WORKDIR /app
-RUN apk add --no-cache ca-certificates && adduser -D -H -u 10001 vehicles
+RUN apk add --no-cache ca-certificates && adduser -D -H -u 10001 vehicles \
+    && mkdir -p /data/blobs && chown -R vehicles:vehicles /data
 COPY --from=build /out/freebeamer-vehicles /app/freebeamer-vehicles
 
 USER vehicles
 EXPOSE 8080
+VOLUME ["/data"]
 
 ENTRYPOINT ["/app/freebeamer-vehicles"]
 CMD ["serve", "--addr", ":8080"]
