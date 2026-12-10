@@ -5,7 +5,71 @@ iterations and recorded live readings. Phases 3–5 and 7 of
 [the services plan](https://github.com/freebeamer/core/blob/main/docs/vehicle-garage-accounts-services-plan.md).
 
 > [!WARNING]
-> Experimental software. Work in progress.
+> Experimental software. Work in progress: phase 3 (registry) so far.
+
+Every request carries an [accounts](https://github.com/freebeamer/accounts)
+access token (sign in at [auth](https://github.com/freebeamer/auth), exchange
+the session at accounts' `POST /v1/tokens`). This service verifies it with the
+keys accounts publishes, and scopes everything to the garage in the token: a
+vehicle of another garage is reported as not found. The token's account (the
+auth tuner ID) is recorded as who registered or changed each vehicle.
+
+## Model
+
+- **ECU models** are shared by every garage on the server; many vehicles can
+  have the same ECU model. Bosch MEVD17.2.6 is seeded, with its core checksum
+  provider (`bosch.mevd17.2.6.75P9EJ0B`) and no live-data catalog yet. The
+  operator adds others with `freebeamer-vehicles ecu-model add`.
+- **Vehicles** belong to one garage. The VIN is optional, normalized to upper
+  case without spaces or dashes, and must be 17 characters without I, O or Q.
+  A garage can have one active vehicle per VIN. Archived vehicles are read-only
+  and hidden by default, and they free the VIN for re-registration.
+- **Profiles:** every vehicle has exactly one, created with it. It can hold a
+  binding profile from core (`types.VehicleProfile`: map axes bound to live
+  channels for one BIN and definition), checked with core's
+  `vehicleprofile.Validate`. Its ECU family, if given, must match the
+  vehicle's.
+
+VINs are personal data: only members of the vehicle's garage can see them, and
+they are never logged.
+
+## API
+
+| Method and path | Right | Purpose |
+|---|---|---|
+| `GET /v1/ecu-models` | any member | ECU models available on this server |
+| `GET /v1/vehicles?q=&vin=&include_archived=true&limit=N` | `vehicles.read` | List and search the garage's vehicles, newest first |
+| `POST /v1/vehicles` | `vehicles.write` | `{ecu_model_id, vin, make, model, year, engine, installed_software, label}`. `409 duplicate_vin` |
+| `GET /v1/vehicles/{id}` | `vehicles.read` | One vehicle, with its ECU model |
+| `PUT /v1/vehicles/{id}` | `vehicles.write` | Replace the editable fields. `409 archived` |
+| `POST /v1/vehicles/{id}/archive` | `vehicles.write` | Archive |
+| `POST /v1/vehicles/{id}/restore` | `vehicles.write` | Undo archive. `409 duplicate_vin` if the VIN was reused meanwhile |
+| `GET /v1/vehicles/{id}/profile` | `vehicles.read` | The vehicle's profile |
+| `PUT /v1/vehicles/{id}/profile` | `vehicles.write` | `{binding_profile}`; `null` clears it. `422 profile_mismatch` |
+| `GET /healthz` | none | Checks the database |
+
+## Running
+
+Start [accounts/deploy](https://github.com/freebeamer/accounts/tree/main/deploy)
+first: it creates the `freebeamer` network and the Postgres with the
+`vehicles` database. Then:
+
+```sh
+cd deploy
+cp .env.example .env      # same value as accounts/deploy/.env
+docker compose up -d --build
+```
+
+The service listens on `127.0.0.1:8099`.
+
+## Tests
+
+```sh
+FREEBEAMER_VEHICLES_TEST_DATABASE_URL=postgres://… go test ./...
+```
+
+Without the variable the database tests skip. CI runs them against a
+PostgreSQL service container.
 
 ## License
 
