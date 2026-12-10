@@ -1,0 +1,22 @@
+# The vehicles service. Start accounts/deploy first: it creates the
+# freebeamer network and the freebeamer-postgres container (with the
+# vehicles database and role) that this joins.
+
+services:
+  freebeamer-vehicles:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: freebeamer-vehicles
+    restart: unless-stopped
+    environment:
+      FREEBEAMER_VEHICLES_DATABASE_URL: postgres://vehicles:${FREEBEAMER_VEHICLES_DB_PASSWORD}@freebeamer-postgres:5432/vehicles?sslmode=disable
+      FREEBEAMER_ACCOUNTS_JWKS_URL: http://freebeamer-accounts:8080/.well-known/jwks.json
+    networks:
+      - freebeamer
+    ports:
+      - "127.0.0.1:8099:8080"
+
+networks:
+  freebeamer:
+    external: true
